@@ -10,16 +10,21 @@ import os
 
 app = FastAPI(title="视频流共享服务 - udp_pcm/streamer")
 
-# 全局事件循环引用（用于线程回调）
-loop = asyncio.get_event_loop()
-
 # 下面实现 start/stop camera 的回调，注意要在主线程的 event loop 中调度 StreamManager.broadcast_frame
+def frame_callback_wrapper(frame_bytes: bytes):
+    """线程安全地将帧发送到 asyncio loop"""
+    try:
+        loop = asyncio.get_running_loop()
+        asyncio.run_coroutine_threadsafe(manager.broadcast_frame(frame_bytes), loop)
+    except RuntimeError:
+        # 如果没有运行中的 loop，忽略
+        pass
+
 def start_camera():
     # 启动 camera_capture（线程）
     global camera
     if camera is None:
-        # frame_callback 将会使用 loop.call_soon_threadsafe 调度 manager.broadcast_frame
-        camera = CameraCapture(frame_callback=lambda b: loop.call_soon_threadsafe(asyncio.create_task, manager.broadcast_frame(b)),
+        camera = CameraCapture(frame_callback=frame_callback_wrapper,
                                device=int(os.environ.get("CAM_DEVICE", "0")),
                                fps=float(os.environ.get("CAM_FPS", "20")),
                                width=int(os.environ.get("CAM_W", "640")),
